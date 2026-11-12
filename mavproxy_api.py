@@ -110,6 +110,92 @@ def _mavlink_hook_command(req):
         return run_api_command(req)
 
 
+def _mavlink_master():
+    master = mpstate.master()
+    if master is None:
+        raise RuntimeError("mavlink master is not open")
+    return master
+
+
+def _mavlink_message(master, name):
+    """Latest parsed message. The main loop owns the serial read."""
+    msg = master.messages.get(name)
+    if msg is not None:
+        return msg
+    sysid = getattr(master, "target_system", 0) or mpstate.settings.target_system
+    try:
+        return master.sysid_state[sysid].messages[name]
+    except Exception:
+        return None
+
+
+def _mavlink_hook_vehicle(_req):
+    """Armed flag from the heartbeat MAVProxy has already parsed."""
+    master = _mavlink_master()
+    hb = _mavlink_message(master, "HEARTBEAT")
+    if hb is None:
+        return {"armed": None}
+    return {
+        "armed": bool(int(hb.base_mode) & 128),
+        "base_mode": int(hb.base_mode),
+        "system_status": int(getattr(hb, "system_status", 0)),
+    }
+
+
+def _mavlink_hook_command_long(req):
+    """Send COMMAND_LONG on the open master and wait for its COMMAND_ACK.
+
+    A second serial open would race this process for the same bytes.
+    """
+    command = int(req.get("command"))
+    params = [float(req.get("param%d" % i, 0) or 0) for i in range(1, 8)]
+    try:
+        wait_s = float(req.get("timeout", 2.0))
+    except (TypeError, ValueError):
+        wait_s = 2.0
+    wait_s = min(max(wait_s, 0.2), 8.0)
+    with command_lock:
+        master = _mavlink_master()
+        target_system = int(mpstate.settings.target_system or master.target_system or 0)
+        target_component = int(mpstate.settings.target_component or master.target_component or 1)
+        previous = _mavlink_message(master, "COMMAND_ACK")
+        previous_ts = getattr(previous, "_timestamp", 0) if previous is not None else 0
+        master.mav.command_long_send(
+            target_system, target_component, command, 0, *params,
+        )
+        deadline = time.time() + wait_s
+        ack = None
+        while time.time() < deadline:
+            got = _mavlink_message(master, "COMMAND_ACK")
+            if (
+                got is not None
+                and getattr(got, "_timestamp", 0) > previous_ts
+                and int(got.command) == command
+                and int(got.result) != 5
+            ):
+                ack = got
+                break
+            time.sleep(0.05)
+        hb = _mavlink_message(master, "HEARTBEAT")
+        armed = None if hb is None else bool(int(hb.base_mode) & 128)
+        if ack is None:
+            return {
+                "ack": False,
+                "command": command,
+                "target_system": target_system,
+                "target_component": target_component,
+                "armed": armed,
+            }
+        return {
+            "ack": True,
+            "command": command,
+            "result": int(ack.result),
+            "target_system": target_system,
+            "target_component": target_component,
+            "armed": armed,
+        }
+
+
 def start_mavlink_hook_server(sock_path):
     global _mavlink_hook_server
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -121,7 +207,12 @@ def start_mavlink_hook_server(sock_path):
     try:
         _mavlink_hook_server = HookServerThread(
             sock_path,
-            {"ping": _mavlink_hook_ping, "command": _mavlink_hook_command},
+            {
+                "ping": _mavlink_hook_ping,
+                "command": _mavlink_hook_command,
+                "vehicle": _mavlink_hook_vehicle,
+                "command_long": _mavlink_hook_command_long,
+            },
             name="mavlink-hook",
         )
         _mavlink_hook_server.start()
@@ -183,6 +274,9 @@ class MPStatus(object):
         self.lost_gps_lock = False
         self.last_gps_lock = 0
         self.watch = None
+        # The installed link module reads this on every watched packet.
+        # Without it, `watch` kills the reader thread.
+        self.watch_verbose = False
         self.last_streamrate1 = -1
         self.last_streamrate2 = -1
         self.last_seq = 0
