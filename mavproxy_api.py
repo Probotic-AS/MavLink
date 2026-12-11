@@ -19,12 +19,22 @@ import json
 import struct
 import glob
 import json
+from pathlib import Path
 
-_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
+
+if os.getcwd() != (_current_dir:= Path(__file__).resolve().parent):
+    os.chdir(_current_dir)
+    print("_current_dir:", _current_dir)
+    print("os.getcwd():", os.getcwd())
+
+if (_root_dir:= str(Path(__file__).resolve().parent.parent)) not in sys.path:
+    sys.path.insert(0, _root_dir)
+    print("_root_dir:", _root_dir)
+    print("sys.path:", sys.path)
 
 from bootstrap.proc_title import set_probot_title
+
+
 set_probot_title('ProbotMavAPI')
 
 import mavproxy
@@ -116,11 +126,12 @@ def _mavlink_hook_command(req):
 
 def start_mavlink_hook_server(sock_path):
     global _mavlink_hook_server
-    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    if repo_root not in sys.path:
-        sys.path.insert(0, repo_root)
-    from subprocesses.lib.ipc import HookServerThread
-    from bootstrap.log import log
+    if _root_dir:= str(Path(__file__).resolve().parent.parent) not in sys.path:
+        sys.path.insert(0, _root_dir)
+    from subprocesses.shared.inter_process_communication import HookServerThread
+    from bootstrap.log import get_logger, names
+
+    log = get_logger(names.MAVLINK)
 
     try:
         _mavlink_hook_server = HookServerThread(
@@ -1427,9 +1438,8 @@ def set_mav_version(mav10, mav20, autoProtocol, mavversionArg):
 
 
 if __name__ == '__main__':
-    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    if repo_root not in sys.path:
-        sys.path.insert(0, repo_root)
+    if _root_dir:= str(Path(__file__).resolve().parent.parent) not in sys.path:
+        sys.path.insert(0, _root_dir)
 
     # from optparse import OptionParser
     import argparse
