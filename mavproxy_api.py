@@ -126,7 +126,7 @@ def _mavlink_hook_command(req):
 
 def start_mavlink_hook_server(sock_path):
     global _mavlink_hook_server
-    if _root_dir:= str(Path(__file__).resolve().parent.parent) not in sys.path:
+    if (_root_dir:= str(Path(__file__).resolve().parent.parent)) not in sys.path:
         sys.path.insert(0, _root_dir)
     from subprocesses.shared.inter_process_communication import HookServerThread
     from bootstrap.log import get_logger, names
@@ -1438,7 +1438,7 @@ def set_mav_version(mav10, mav20, autoProtocol, mavversionArg):
 
 
 if __name__ == '__main__':
-    if _root_dir:= str(Path(__file__).resolve().parent.parent) not in sys.path:
+    if (_root_dir:= str(Path(__file__).resolve().parent.parent)) not in sys.path:
         sys.path.insert(0, _root_dir)
 
     # from optparse import OptionParser
